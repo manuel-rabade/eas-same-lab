@@ -8,7 +8,7 @@ import sys
 MARK_FREQ = 2083.3  # Frequency for bit 1
 SPACE_FREQ = 1562.5 # Frequency for bit 0
 BAUD_RATE = 520.83  # Bits per second (bitrate)
-SAME_BUFFER = 128   # Max number of bytes to decode from message
+SAME_BUFFER = 268   # Max number of bytes to decode from message (31 locations)
 PREAMBLE_STEPS = 1
 ATTENTION_STEPS = 4
 
@@ -54,22 +54,23 @@ def main():
             print(prefix)
 
 def print_same(data, pos, sample_rate, bit_size):
-    # Read bits from signal using a sliding window
+    # Read bits from signal using a sliding window, one byte at a time, and
+    # stop at the end of the header so the next burst is not swallowed
     bits = []
-    while pos < len(data):
+    chars = []
+    dashes = None  # dashes seen after "+": TTTT-JJJHHMM-LLLLLLLL- ends on the 3rd
+    while pos < len(data) and len(chars) < SAME_BUFFER:
         bit, offset = get_bit_sliding_window(data, sample_rate, bit_size, pos)
         if len(bits) > 1 and bit == bits[-1]:
             pos += bit_size  # if this bit is same as previous bit, no adjustment needed
         else:
             pos += bit_size + offset  # adjust using bit offset
         bits.append(bit)
-        if len(bits) > SAME_BUFFER * 8:
-            break
+        if len(bits) % 8:
+            continue
 
-    # Convert bits to printable ASCII characters
-    chars = []
-    for i in range(0, len(bits), 8):
-        tmp = bits[i:i + 8]
+        # Convert the last 8 bits to a printable ASCII character
+        tmp = bits[-8:]
         tmp.reverse()  # transmit order is LSB first
         byte = int(''.join(str(b) for b in tmp), 2)
         if byte & 0x80:
@@ -79,12 +80,14 @@ def print_same(data, pos, sample_rate, bit_size):
         else:
             chars.append(".")
 
-    # Print full message or just up to "+" marker plus 22 chars
-    plus = chars.index("+") if "+" in chars else None
-    if plus and len(chars) > plus + 22:
-        print(''.join(chars[0 : plus + 22]))
-    else:
-        print(''.join(chars))
+        if chars[-1] == "+" and dashes is None:
+            dashes = 0
+        elif chars[-1] == "-" and dashes is not None:
+            dashes += 1
+            if dashes == 3:
+                break
+
+    print(''.join(chars))
 
     return pos
 
